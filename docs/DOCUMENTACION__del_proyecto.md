@@ -10,17 +10,17 @@ La aplicación y sus capas cartográficas principales se sirven como archivos es
 
 ## Arranque y operación
 
-Usa Node.js 24 LTS y ejecuta estos comandos desde `project/`.
+Usa Node.js 24 LTS. Desde la raíz del repositorio, abre PowerShell y ejecuta:
 
-```sh
-npm ci
-npm run typecheck
-npm run test:rwpt
-npm run build
-npm run dev -- --host 127.0.0.1
+```powershell
+Set-Location .\project
+npm.cmd ci
+npm.cmd run dev -- --host 127.0.0.1
 ```
 
 Abre `http://127.0.0.1:5173/`. En **Derrame** configura producto, volumen y tipo de fuga. Fija las coordenadas o pulsa **Elegir en mapa** y selecciona el origen. En **Forzantes**, escoge datos manuales o, en modo marino, **Pronóstico**. Pulsa **Simular** para aplicar cambios. La barra inferior permite reproducir, pausar, cambiar velocidad y recorrer la línea de tiempo. **Resultados** muestra balance de masa, receptores y series. En **Más opciones** se encuentran los parámetros avanzados, capas, oleaje histórico y descarga de logs. Un resultado marcado como desactualizado corresponde a la última configuración simulada.
+
+La primera visita inicia en modo **Marino-costero**, con forzantes manuales y tema **Claro**, que usa la paleta verde costera. Si eliges otro tema, el navegador conserva la preferencia.
 
 ## Arquitectura y recorrido del cálculo
 
@@ -30,7 +30,13 @@ Abre `http://127.0.0.1:5173/`. En **Derrame** configura producto, volumen y tipo
 - El motor usa [`src/lib/rwpt.ts`](../project/src/lib/rwpt.ts) para movimiento lagrangiano y caminata aleatoria, [`src/lib/hydrodynamics.ts`](../project/src/lib/hydrodynamics.ts) para forzantes, [`src/lib/geo.ts`](../project/src/lib/geo.ts) y [`src/lib/urban.ts`](../project/src/lib/urban.ts) para costa, receptores y drenajes, y [`src/lib/fieldGrid.ts`](../project/src/lib/fieldGrid.ts) para los campos espaciales.
 - Los datos cartográficos están empaquetados en [`src/lib/data/`](../project/src/lib/data/README.md): costa, hidrografía, drenaje y capas urbanas. El modelo genera trayectorias, campos de concentración y probabilidad, balances de masa y estadísticas de receptores. La interfaz interpola la visualización entre marcos y permite inspeccionar puntos y series temporales.
 
-El paso interno es de 300 s y los campos se registran cada 10 min. Una simulación genera la trayectoria base y un ensamble de 12 miembros con variaciones de viento y corriente. El aceite se representa mediante partículas con masa asignada; el cálculo incluye difusión, evaporación, contacto con costa y, para el modo urbano, el drenaje de escenario. El cálculo considera un umbral de 0,1 g/m² para el área de la pluma y el contacto por concentración. También registra el hidrocarburo depositado en receptores. La probabilidad de contacto es la proporción de miembros del ensamble que registran contacto.
+El paso interno es de 300 s y se guardan campos cada 10 min durante 96 h (incluidos los instantes inicial y final). Una trayectoria de referencia mueve las partículas con viento, corriente y difusión; en una fuga continua las libera progresivamente durante las primeras 24 h. Se ejecutan además 12 realizaciones con variaciones de dirección e intensidad de viento y corriente para estimar la incertidumbre.
+
+La **concentración** se expresa en g/m². En el escenario marino de transporte, la capa representa masa flotante repartida entre celdas de agua conectadas. Para un depósito en tierra, representa la masa acumulada en celdas terrestres. El área de la pluma suma las celdas con al menos **0,1 g/m²**, también usado como umbral de contacto. La **probabilidad por celda en cada marco de 10 minutos** es la fracción de las 12 realizaciones cuya concentración alcanza ese umbral. La probabilidad de contacto de un receptor resume las realizaciones que registran contacto con él durante la simulación. Ambas estimaciones dependen de los supuestos del ensamble.
+
+El **varamiento** se registra en el primer cruce de costa de cada partícula. En el punto de contacto la partícula se detiene. Su masa pasa al balance de masa varada y sigue reduciéndose por evaporación a una tasa menor que la de la masa flotante. En cada marco se informa la masa flotante, varada, evaporada y pendiente de liberación. Los receptores costeros registran masa depositada y hora de contacto. El primer impacto se estima dentro del horizonte simulado de 96 h.
+
+El botón **Trayectorias experimentales** activa los trazos de hasta 72 partículas del escenario de referencia y una línea para el centro de masa de la nube flotante. Cada trazo individual termina cuando la partícula vara. La cuadrícula de concentración y probabilidad abarca el encuadre regional completo, con celdas de aproximadamente 0,5 km.
 
 ## Modos, datos y límites
 
@@ -38,9 +44,9 @@ El paso interno es de 300 s y los campos se registran cada 10 min. Una simulaci�
 
 **Urbano / Puerto** emplea forzantes manuales y capas de drenaje de escenario. El origen en tierra puede modelarse como depósito local; en marino, un punto terrestre también se trata como depósito.
 
-**Pronóstico.** El navegador consulta viento en la API meteorológica de Open-Meteo y corriente y nivel en su API marina para la coordenada de origen. La simulación requiere 96 h de datos horarios y la consulta tiene un tiempo límite de 15 s. El nivel se muestra cuando está disponible. Para la corriente marina se usa el valor integrado del proveedor. [Implementación del pronóstico](../project/src/lib/scenario.ts). La disponibilidad depende del proveedor y del acceso del navegador a Internet.
+**Pronóstico.** Al seleccionar **Pronóstico** y simular, el navegador consulta viento horario en `api.open-meteo.com/v1/forecast` y corriente y nivel en `marine-api.open-meteo.com/v1/marine`, para la coordenada de origen. Se requieren datos de viento y corriente hasta las 96 h. La consulta tiene un límite de 15 s y el nivel se muestra cuando está disponible. El motor utiliza la corriente marina tal como la entrega el proveedor. Open-Meteo requiere acceso a Internet desde el navegador. [Implementación del pronóstico](../project/src/lib/scenario.ts).
 
-**Oleaje histórico.** [`src/lib/data/dirmarea.txt`](../project/src/lib/data/dirmarea.txt) se incluye en la compilación, se carga en el navegador y se interpreta con [`src/lib/waves.ts`](../project/src/lib/waves.ts). Es un archivo regional con ciclo fechado **01OCT2026 00:00**, hasta 120 h. Puede cargarse un archivo de texto compatible de hasta 15 MB, con una cuadrícula regular y cobertura mínima de 96 h. La convención «Desde» y el período inicial de 7 s son supuestos editables de la simulación manual.
+**Oleaje histórico.** [`src/lib/data/dirmarea.txt`](../project/src/lib/data/dirmarea.txt) es un archivo regional incluido en la compilación. El navegador lo carga desde el mismo sitio y lo interpreta con [`src/lib/waves.ts`](../project/src/lib/waves.ts). Su ciclo está fechado **01OCT2026 00:00**, con datos hasta 120 h en bloques de 3 h. Puede cargarse un archivo de texto compatible de hasta 15 MB, con una cuadrícula regular y cobertura mínima de 96 h. En el modo manual, la convención «Desde» y el período inicial estimado de 7 s son supuestos editables. La deriva de Stokes se estima a partir de altura y período y vale cero fuera de la cobertura espacial o temporal.
 
 El origen debe estar dentro del encuadre regional. Los controles admiten 150–2500 partículas, un volumen de 1 a 1 000 000 bbl (también expresable en m³), viento de hasta 40 m/s, corriente de hasta 5 m/s, rumbo de 0° a 359°, difusión de 0–120 m²/s e intemperismo de 0–4×. La intensidad de marea admite 0–2 m/s, la amplitud 0–3 m, el período 2–48 h y el desfase de −48 a 48 h. El período estimado del oleaje admite 2–30 s y el inicio se ajusta dentro de las horas del archivo para conservar 96 h de cobertura. La fuga continua libera durante 24 h y la instantánea libera al inicio.
 
@@ -48,25 +54,29 @@ La cartografía y las referencias de escenario son datos locales simplificados. 
 
 ## Pruebas y comprobaciones
 
-Ejecuta estos comandos desde `project/`.
+Desde PowerShell, en la carpeta `project/`, ejecuta:
 
-- `npm run typecheck`: comprueba los tipos de la aplicación.
-- `npm run test:rwpt`: ejecuta [`tests/rwpt.test.mjs`](../project/tests/rwpt.test.mjs) con el runner integrado de Node y Vite. Cubre convenciones y unidades del movimiento, difusión, marea, oleaje, pronóstico, interpolación de trayectorias, costa, masa y receptores.
-- `npm run lint`: ejecuta ESLint.
-- `npm run build`: genera la compilación estática en `project/dist/`.
+```powershell
+npm.cmd run typecheck
+npm.cmd run test:rwpt
+npm.cmd run lint
+npm.cmd run build
+```
+
+`typecheck` comprueba los tipos y `test:rwpt` ejecuta [`tests/rwpt.test.mjs`](../project/tests/rwpt.test.mjs) con el runner integrado de Node y Vite. La suite cubre convenciones y unidades del movimiento, difusión, marea, oleaje, pronóstico, interpolación de trayectorias, cobertura regional, costa, masa y receptores. `lint` ejecuta ESLint y `build` genera la compilación estática en `project/dist/`. Para revisar esa compilación en local, ejecuta `npm.cmd run preview -- --host 127.0.0.1` y abre la URL que indique Vite.
 
 ## Despliegue estático en Apache
 
-En `project/`, instala dependencias (`npm ci`) y genera la compilación (`npm run build`). Publica **el contenido completo** de `project/dist/`, incluido `assets/`, en el directorio servido por Apache. `vite.config.ts` establece `base: './'`, por lo que las referencias a recursos compilados son relativas y la misma compilación sirve desde la raíz o una subcarpeta. Puedes generar la compilación en otra máquina y copiarla al servidor.
+En `project/`, instala dependencias y genera la compilación. Publica **el contenido completo** de `project/dist/`, incluido `assets/`, en el directorio servido por Apache. Con la configuración de ejemplo, copia el contenido de `dist/` a `/var/www/html/hidrotrack-2d/` y abre `http://hidrotrack.ejemplo.com/hidrotrack-2d/`. `vite.config.ts` establece `base: './'`, por lo que los recursos y el Web Worker usan rutas relativas. Puedes compilar en Windows y copiar los archivos al servidor. Apache sirve la compilación estática y el navegador ejecuta la simulación.
 
-Este bloque configura un sitio HTTP en la raíz del dominio.
+Este bloque configura un sitio HTTP y autoriza el directorio estático del ejemplo.
 
 ```apache
 <VirtualHost *:80>
     ServerName hidrotrack.ejemplo.com
-    DocumentRoot "/var/www/hidrotrack"
+    DocumentRoot "/var/www/html"
 
-    <Directory "/var/www/hidrotrack">
+    <Directory "/var/www/html/hidrotrack-2d">
         Options -Indexes
         AllowOverride None
         Require all granted
@@ -75,7 +85,7 @@ Este bloque configura un sitio HTTP en la raíz del dominio.
 </VirtualHost>
 ```
 
-Si Apache ya sirve un sitio en `/var/www/html/`, puedes copiar los archivos a `/var/www/html/hidrotrack/` y abrir `/hidrotrack/`. Verifica permisos, que `index.html` y `assets/` se sirvan correctamente y que las llamadas del modo Pronóstico puedan salir del navegador. Antes de recargar Apache, valida la configuración con `apachectl configtest`.
+Comprueba que `index.html` y `assets/` se sirvan correctamente y que el Web Worker cargue desde esa subruta. El modo Pronóstico necesita que el navegador pueda conectarse a Open-Meteo. Antes de recargar Apache, valida la configuración con `apachectl configtest`.
 
 ## Dependencias externas e integraciones
 
@@ -96,3 +106,4 @@ En **Más opciones → Diagnóstico → Descargar logs** se descargan hasta los 
 - [Entrada React](../project/src/main.tsx)
 - [Motor](../project/src/lib/sim.ts) y [Worker](../project/src/lib/simulation.worker.ts)
 - [Fuentes cartográficas](../project/src/lib/data/README.md)
+- [Manual de operación v1.2 de la implementación anterior](../Manual%20de%20operacion%20v1.2%20Final.pdf)
